@@ -1,5 +1,8 @@
 # agentic_dev_env
 
+This repo is the result of working with Claude Code since its first release (research preview,
+24 February 2025): the conventions, skills and guards that held up in practice, packaged as a template.
+
 A minimal [Copier](https://copier.readthedocs.io) template for agentic engineering with
 [Claude Code](https://code.claude.com). It gives every new project three things:
 
