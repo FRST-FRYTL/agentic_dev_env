@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PreToolUse: S2 bash guard · S3 path guard · S4 commit scan (+ project rules).
+"""PreToolUse: S2 bash guard · S3 path guard · S4 commit scan · D1 data-dir guard (+ project rules).
 
 S3 (secret and guard paths) fails closed: if this script errors on a file tool, the call is
 denied. S2/S4 fail open. See _policy.py for classes and switches.
@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _policy as P  # noqa: E402
+import _dataguard as DG  # noqa: E402
 
 FILE_TOOLS = {"Read", "Edit", "Write", "MultiEdit", "NotebookEdit"}
 WRITE_TOOLS = FILE_TOOLS - {"Read"}
@@ -32,7 +33,7 @@ SECRET_DIRS = [HOME / ".ssh", HOME / ".aws", HOME / ".gnupg", HOME / ".config" /
 SECRET_FILES = [HOME / ".docker" / "config.json"]
 
 R_SECRET_PATH = P.Rule("S3-secret-path", "SEC", "P0", "Reading or writing credential files is locked")
-R_GUARD_PATH = P.Rule("S3-guard-path", "GRD", "P0", "Hook scripts, Claude settings, sandbox profiles, .mcp.json and the pre-commit config are guard files")
+R_GUARD_PATH = P.Rule("S3-guard-path", "GRD", "P0", "Hook scripts, Claude settings, sandbox profiles, the statusline script, .mcp.json and the pre-commit config are guard files")
 
 
 def is_secret_path(p: Path) -> bool:
@@ -51,9 +52,10 @@ def is_guard_path(p: Path) -> bool:
         rest = parts[i + 1:]
         if rest[:1] == ("hooks",):
             return True
-        if len(rest) == 1 and (fnmatch.fnmatch(rest[0], "settings*.json") or fnmatch.fnmatch(rest[0], "sandbox*.json")):
+        if len(rest) == 1 and (fnmatch.fnmatch(rest[0], "settings*.json") or fnmatch.fnmatch(rest[0], "sandbox*.json")
+                               or rest[0] == "statusline.sh"):
             return True
-    return p.name in (".pre-commit-config.yaml", ".mcp.json")
+    return p.name in (".pre-commit-config.yaml", ".mcp.json", ".repo-guard-allow")
 
 
 def check_path(tool: str, raw: str, root: Path) -> P.Rule | None:
@@ -69,11 +71,11 @@ def check_path(tool: str, raw: str, root: Path) -> P.Rule | None:
 # ---------------------------------------------------------------- S2 bash rules
 
 SEGMENT_SPLIT = re.compile(r"\|\||&&|;|\n|\|")
-GUARD_RX = re.compile(r"(^|/)\.claude/hooks(/\S*)?$|(^|/)\.claude/(settings|sandbox)[^/\s]*\.json$|"
+GUARD_RX = re.compile(r"(^|/)\.repo-guard-allow$|(^|/)\.claude/hooks(/\S*)?$|(^|/)\.claude/(settings|sandbox)[^/\s]*\.json$|(^|/)\.claude/statusline\.sh$|"
                       r"(^|/)\.pre-commit-config\.yaml$|(^|/)\.mcp\.json$")
-GUARD_ANYWHERE = re.compile(r"\.claude/(hooks|settings[^/\s]*\.json|sandbox[^/\s]*\.json)|\.pre-commit-config\.yaml|\.mcp\.json")
+GUARD_ANYWHERE = re.compile(r"\.repo-guard-allow|\.claude/(hooks|statusline\.sh|settings[^/\s]*\.json|sandbox[^/\s]*\.json)|\.pre-commit-config\.yaml|\.mcp\.json")
 REDIRECT_TARGET = re.compile(r">>?\s*['\"]?([^\s'\";|&]+)")
-SETTINGS_WRITER = re.compile(r"apply_user_settings\.py")
+SETTINGS_WRITER = re.compile(r"apply_(user_settings|statusline)\.py")
 TARGET_ALL = {"rm", "rmdir", "truncate", "chmod", "chown", "touch", "tee", "sponge", "shred", "unlink"}
 TARGET_LAST = {"cp", "mv", "ln", "install", "rsync"}
 INLINE_CODE = {"python", "python3", "perl", "ruby", "node", "bash", "sh", "zsh"}
@@ -184,6 +186,81 @@ def pushes_main(toks: list[str], cwd: Path) -> bool:
     return False
 
 
+# ---------------------------------------------------------------- G1/G2 test gate hints (P3)
+
+R_TEST_PIPE = P.Rule("G1-test-pipe", "GRD", "P3",
+                     "A pipe hides the exit code of the test/lint run (a red run reports 0). Use `set -o pipefail;` "
+                     "before it, or check `${PIPESTATUS[0]}`, or write the output to a file and tail that. "
+                     "Read the summary line; compare the skipped count")
+R_BG_DETACH = P.Rule("G2-detached-run", "GRD", "P3",
+                     "`nohup`, `setsid` or a trailing `&` detaches the run: no exit code, no wake-up when it ends. "
+                     "Use the Bash tool's run_in_background instead and wait for its completion notice")
+TEST_CMD = re.compile(r"^(pytest|py\.test|tox|nox|ruff|mypy|pyright|vitest|jest|rspec|phpunit|"
+                      r"(npm|pnpm|yarn)( run)? (test|lint)\b|(bun|deno|dotnet) test\b|(go|cargo) (test|vet|clippy)\b|"
+                      r"make (test|check|lint|ci)\b|pre-commit run\b|python[\d.]* -m (pytest|unittest|ruff|mypy)\b|"
+                      r"(\S*/)?gradlew?( |$)|mvnw? (test|verify)\b|(\S*/)?mvnw? (test|verify)\b)")
+PIPE_SINKS = {"tail", "head", "grep", "egrep", "fgrep", "rg", "sed", "awk", "cut", "wc", "tee", "less", "more",
+              "cat", "sort", "uniq", "jq"}
+RUNNER_PREFIX = {"uv", "uvx", "run", "poetry", "pipenv", "npx", "pnpx", "bunx", "exec", "env", "time", "nice",
+                 "stdbuf", "xvfb-run", "timeout"}
+SHELL_KEYWORDS = {"if", "then", "do", "while", "until", "!", "{", "(", "else", "elif"}
+VALUE_FLAGS_RUN = {"--with", "--project", "--directory", "--package", "--python", "--extra", "--group", "-p",
+                   "--with-requirements", "--env-file"}
+VALUE_FLAGS_PREFIX = {"-k", "-s", "--kill-after", "--signal", "-i", "-o", "-e", "-n", "-f", "-l", "--server-num"}
+
+
+def _stage_tokens(stage: str) -> list[str]:
+    stage = stage.strip().lstrip("({! \t")
+    try:
+        toks = shlex.split(stage)
+    except ValueError:
+        toks = stage.split()
+    while toks:
+        t = toks[0]
+        if re.match(r"^\w+=", t) or t in SHELL_KEYWORDS:
+            toks = toks[1:]
+        elif t in RUNNER_PREFIX:
+            toks = toks[1:]
+            if t in ("timeout", "stdbuf", "xvfb-run"):  # their own flags, and timeout's duration
+                while toks and toks[0].startswith("-"):
+                    toks = toks[2:] if toks[0] in VALUE_FLAGS_PREFIX else toks[1:]
+                if t == "timeout" and toks and re.match(r"^\d", toks[0]):
+                    toks = toks[1:]
+        elif t.startswith("-") and t != "-":
+            toks = toks[2:] if t in VALUE_FLAGS_RUN else toks[1:]
+        else:
+            break
+    return toks
+
+
+def pipe_hides_test_exit(cmd: str) -> bool:
+    if re.search(r"pipefail|PIPESTATUS", cmd):
+        return False
+    cmd = cmd.replace("|&", "|").replace("2>&1", "").replace("&>", ">")
+    for chain in re.split(r"\|\||&&|;|\n", cmd):
+        stages = re.split(r"(?<!\|)\|(?!\|)", chain)
+        if len(stages) < 2:
+            continue
+        first = " ".join(_stage_tokens(stages[0])[:4])
+        if TEST_CMD.match(first) and any((_stage_tokens(s) or [""])[0].rstrip(")}") in PIPE_SINKS for s in stages[1:]):
+            return True
+    return False
+
+
+def detaches(cmd: str) -> bool:
+    """nohup/setsid as the command itself (not an argument), or a trailing `&` / `(cmd &)` / `& disown`
+    that is not followed by a `wait`."""
+    for chunk in re.split(r"\|\||&&|;|\n|\||\(|\)|&", cmd):
+        toks = chunk.strip().lstrip("{ ").split()
+        while toks and (re.match(r"^\w+=", toks[0]) or toks[0] == "sudo"):
+            toks = toks[1:]
+        if toks and toks[0] in ("nohup", "setsid"):
+            return True
+    if re.search(r"(^|[;&\n(]\s*)wait\b", cmd):
+        return False
+    return any(re.search(r"(?<![&>])&\s*(\)|disown\b.*)?$", ln.strip()) for ln in cmd.split("\n"))
+
+
 HEREDOC_START = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?")
 SHELLS = re.compile(r"(^|[\s;&|(])(ba|z|da)?sh|python[\d.]*|perl|ruby|node|ssh|exec|eval")
 MESSAGE_ARG = re.compile(r"(\s(?:-m|--message)(?:=|\s+))(\"(?:[^\"\\\\]|\\\\.)*\"|'[^']*')")
@@ -212,6 +289,10 @@ def check_bash(cmd: str, data: dict, root: Path, cwd: Path) -> list[P.Rule]:
         hits.append(R_GUARD_WRITE)
     if SECRET_FILE_IN_CMD.search(cmd) and SECRET_READ_CMD.search(" " + cmd):
         hits.append(R_SECRET_READ)
+    if pipe_hides_test_exit(cmd):
+        hits.append(R_TEST_PIPE)
+    if detaches(cmd):
+        hits.append(R_BG_DETACH)
     for toks in segments(cmd):
         if rm_outside(toks, root, cwd):
             hits.append(R_RM_OUTSIDE)
@@ -299,7 +380,8 @@ def main() -> None:
         # P0 fails closed: a file tool, or a command that mentions a guard or secret path.
         tool = data.get("tool_name", "")
         cmd = (data.get("tool_input") or {}).get("command", "")
-        if tool in FILE_TOOLS or GUARD_ANYWHERE.search(cmd) or SECRET_FILE_IN_CMD.search(cmd):
+        if tool in FILE_TOOLS or GUARD_ANYWHERE.search(cmd) or SECRET_FILE_IN_CMD.search(cmd) \
+                or DG.raw_mentions(raw_in, P.project_dir(data)):
             P.emit(P.deny_output(f"[S3-error · GRD/P0] Guard failed ({type(exc).__name__}); failing closed. Tell the user."))
             return
         raise
@@ -310,6 +392,23 @@ def decide(data: dict) -> None:
     ti = data.get("tool_input") or {}
     root = P.project_dir(data)
     cwd = Path(data.get("cwd") or root)
+
+    try:  # D1 data-dir guard: inert without data_guard.json; a broken file never disables S2/S4
+        cfg, cfg_err = DG.load(), None
+    except DG.ConfigError as exc:
+        cfg, cfg_err = None, exc
+    cmd_raw = ti.get("command", "") if tool == "Bash" else ""
+    d1 = None
+    if cfg_err:
+        names = cfg_err.salvaged and any(t.names(cmd_raw) for t in DG.targets(cfg_err.salvaged, root))
+        if tool in FILE_TOOLS or tool in ("Grep", "Glob") or names:
+            d1 = DG.R_CONFIG
+    elif cfg:
+        d1 = DG.check(tool, ti, cmd_raw, root, cfg, cwd)
+    d1 = P.strongest([d1]) if d1 else None  # honours SECURITY_HOOKS=0 for P1, never for P0
+    if d1:
+        P.pre_tool_decision(d1, data, f"{tool} <data-dir>")
+        return
 
     if tool in FILE_TOOLS:
         raw = ti.get("file_path") or ti.get("notebook_path") or ""

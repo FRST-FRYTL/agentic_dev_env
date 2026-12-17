@@ -15,8 +15,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import _policy as P  # noqa: E402
+import _dataguard as DG  # noqa: E402
 
 MAX_STATUS_CHARS = 3000
+MAX_WORKTREES = 8  # more merged/stale branches and worktrees than this -> one hint line
+STALE_DAYS = 14
 
 
 def git(root: Path, *args: str) -> str:
@@ -34,6 +37,38 @@ def staleness(root: Path, rel: str) -> str:
     days = int((time.time() - int(ts)) // 86400)
     since = git(root, "rev-list", "--count", f"{sha}..HEAD") or "0"
     return f"status.md last committed {days} d ago; {since} commit(s) since"
+
+
+def worktree_hint(root: Path) -> str:
+    """Count what is worth cleaning up: merged branches (incl. merged worktrees) and stale worktrees.
+    Active worktrees do not count; branches still at the base tip are fresh worktrees, not merged work."""
+    out = git(root, "worktree", "list", "--porcelain")
+    branches = [ln[18:] for ln in out.splitlines() if ln.startswith("branch refs/heads/")]
+    first = out.split("\n\n")[0]
+    main_branch = next((ln[18:] for ln in first.splitlines() if ln.startswith("branch refs/heads/")), "")
+    linked = set(branches) - {main_branch}
+    base = next((c for c in ("main", "master") if git(root, "rev-parse", "--verify", "-q", f"refs/heads/{c}")), main_branch)
+    if not base:
+        return ""
+    base_sha = git(root, "rev-parse", base)
+    n = 0
+    merged = set()
+    for ln in git(root, "for-each-ref", "--merged", base, "--format=%(refname:short) %(objectname)", "refs/heads").splitlines():
+        name, _, sha = ln.partition(" ")
+        merged.add(name)
+        if name not in (base, main_branch) and not (sha == base_sha and name in linked):
+            n += 1
+    cutoff = time.time() - STALE_DAYS * 86400
+    for ln in git(root, "for-each-ref", "--format=%(refname:short) %(committerdate:unix)", "refs/heads").splitlines():
+        name, _, ts = ln.partition(" ")
+        if name in linked and name not in merged and ts.isdigit() and int(ts) < cutoff:
+            n += 1
+    if n <= MAX_WORKTREES:
+        return ""
+    tool = ("python3 .claude/skills/orchestrate/scripts/worktrees.py" if (root / ".claude/skills/orchestrate/scripts/worktrees.py").exists()
+            else "git worktree list")
+    return (f"Note: {n} merged or stale git branches/worktrees can be cleaned up (they cost disk and slow IDE git panels). "
+            f"Review: {tool}")
 
 
 def allowlist_check(data: dict) -> None:
@@ -73,8 +108,17 @@ def main() -> None:
                       f"({staleness(root, 'eng-wiki/status.md')}. Catalog: eng-wiki/index.md — open pages only "
                       "when their 'read when' matches the task.)"]
 
+    if P.domain_enabled("KNW", "P3") and data.get("source") != "compact":
+        hint = worktree_hint(root)
+        if hint:
+            lines.append(hint)
+
     if not shutil.which("gitleaks"):
         lines.append("Note: gitleaks is not installed; the commit scan (S4) uses the built-in pattern set.")
+    try:
+        lines += DG.status_lines()
+    except Exception:  # noqa: BLE001 - a warning must never break session start
+        pass
     evo = P.evolution_home()
     if evo is not None:
         slug = P.project_slug(data)

@@ -59,14 +59,14 @@ situation as evidence. An idea without a situation is not a candidate yet.
    evolution repo (`git -C "$DEV_ENV_EVOLUTION_HOME" add -A && git commit -m "review <date>"`).
 
 ## promote — move an accepted candidate into the template
-Needs two checkouts (ask for the paths): the public template (default `~/Projects/agentic_dev_env`)
-and its private notes repo with design docs and the template's own eng-wiki (default
-`~/Projects/agentic_dev_env-dev`; if there is none, put the ADR text in the commit message).
+Needs the template's development checkout: the repo that contains `copier.yml` and `template/`
+(ask for the path). If it also has an `eng-wiki/`, decisions about the template go there;
+otherwise put the reasoning in the commit message.
 1. Show the candidate; the user decides accept / reject.
-2. Accept: write an ADR in the notes repo's `eng-wiki/decisions/` (cite the candidate), make the
-   change under `template/` in the template repo, run the template's tests, commit on a branch.
-3. Mark the candidate `status: promoted` with the template commit. Projects pick the change up
-   with `copier update` once the template is tagged.
+2. Accept: write the ADR, make the change under `template/`, run the template's hook tests, and
+   commit on a branch.
+3. Mark the candidate `status: promoted` with the commit. Projects pick the change up with
+   `copier update` once a release is tagged.
 
 ## seed — import learnings from existing repos (one-time)
 For each repo given: read its wiki learnings/insights. Sort each into: dev-environment lesson →

@@ -53,7 +53,7 @@ supersedes: []                         # optional
 Rewrite `status.md` (keep it under ~40 lines, it is injected every session; keep its YAML
 frontmatter and bump `updated`):
 Focus (one sentence) · Done (this session, newest first, max ~8 lines) · Next (ordered) ·
-Blockers. Move older "Done" lines to `log.md` if they aren't there yet. Bump `updated`.
+Blockers (and, if the page has it, Running: jobs, agents, open owner questions, next step; list only what is in flight). Move older "Done" lines to `log.md` if they aren't there yet. Status is a handover, not history: lint warns above 60 lines. Bump `updated`.
 
 ### query — "what did we decide / learn about X"
 Read `index.md`, open matching pages, follow their links. Answer with page citations

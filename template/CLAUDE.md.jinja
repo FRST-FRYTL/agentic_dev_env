@@ -8,6 +8,7 @@
 - Specs live in `specs/`, decisions in `eng-wiki/decisions/`, stack docs in `eng-wiki/stack/`.
 
 ## Commands
+- Checks, same as pre-commit and CI: `python3 scripts/check.py` (project checks: `scripts/checks.json`).
 <!-- tailor:commands:start -->
 - Not scaffolded yet: run the `tailor` skill after the first spec.
 - Hook tests: `uv run --with pytest pytest .claude/hooks/tests -q`
@@ -20,6 +21,25 @@
   spec's `status: done`.
 - Recurring task (~3×) or a repeated mistake → `tailor` can generate a project skill.
 
+{% if orchestrator_mode -%}
+## How we work (orchestrator mode)
+<!-- Roles only; the model mapping is yours, e.g. strongest model for orchestrator and reviewers, faster model for workers. -->
+- **Orchestrator** (this session) steers: plans, writes briefs, merges, answers the user. It never edits
+  code itself, not even one-liners; every code change goes to a worker.
+- **Workers** implement and test from a self-contained brief (`orchestrate` skill, op brief), each in
+  its own git worktree. **Reviewers** review code they did not write, against the specs.
+- Merge only after review. Clean up merged worktrees (`orchestrate` skill, op worktrees).
+- Never blocked: runs over ~1 minute (full test suites) are harness background runs, not
+  foreground or `nohup`; "green" means the background run reported green.
+- Ask the user only for credentials, sudo, physical steps or real decisions; batch the questions.
+- Before a break, a run over an hour or compaction: write the handover (`orchestrate` skill, op handover).
+
+{% endif -%}
+## Owner rules
+<!-- One line per standing rule: `- YYYY-MM-DD: rule (why). Source: link`. The only place for them.
+     Lists a hook enforces (allowed commands, protected paths) live in `.claude/project-rules.json` or the hook, not here. -->
+- None yet.
+
 ## Memory rule
 - After a decision or insight: `wiki` skill, op `record`. Supersede, never delete. One fact lives
   in one place; everything else links to it.
@@ -28,14 +48,26 @@
 ## Guardrails
 - Hooks in `.claude/hooks/` classify every rule by domain and class (P0 lock … P4 audit); see
   `.claude/hooks/README.md`. Guard files (`.claude/hooks/**`, `.claude/settings*.json`,
-  `.pre-commit-config.yaml`) are locked for Claude: ask the user to change them.
+  `.pre-commit-config.yaml`, `.repo-guard-allow`) are locked for Claude: ask the user to change them.
+{%- if commit_signoff %}
+- Commit with `git commit -s`; a commit-msg hook rejects a missing `Signed-off-by:`.
+{%- endif %}
 - Never paste or copy secret values; refer to env var names.
 - If a hook blocks something that looks wrong, tell the user. Do not work around it.
 
-## Stack docs
+{% if sensitive_data %}## Real data
+- Real data never enters this repo; fixtures use invented data on `*.invalid` domains (`repo-guard: allow` marks a deliberate fake).
+- The agent never reads the data dir (`.claude/hooks/data_guard.json`); count-only commands are listed there.
+- Steps that touch real data are run by the owner, who reports counts.
+
+{% endif %}{% if boundary_check %}## Boundary
+- This repo is generic: nothing specific to the product built on it goes in (terms list outside the repo, checked at pre-push).
+
+{% endif %}## Stack docs
 <!-- stack-docs:start -->
 - None yet: run the `stack-docs` skill once the stack is chosen.
 <!-- stack-docs:end -->
 
 ## Compact instructions
-When compacting, keep unrecorded decisions and insights, the current task, and its verify step.
+When compacting, keep unrecorded decisions and insights, the current task, and its verify step.{% if orchestrator_mode %}
+Also keep running agents and jobs (ids, worktrees), brief paths and open questions for the user.{% endif %}

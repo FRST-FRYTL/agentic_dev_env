@@ -11,6 +11,9 @@ REQUIRED = ("id", "type", "status")
 RECOMMENDED = ("created", "updated", "confidence", "sources")
 LINK = re.compile(r"\]\(([^)#\s]+\.md)(?:#[^)]*)?\)")
 STALE_DAYS = 90
+NUMBERED = re.compile(r"^(decisions|learnings)/(\d+)-")
+STATUS_MAX_LINES = 60   # status.md is injected every session; history belongs in log.md
+CLAUDE_MAX_LINES = 100  # CLAUDE.md is always loaded; move lists to hooks/config, details to the wiki
 
 
 def frontmatter(text: str) -> dict[str, str] | None:
@@ -32,6 +35,7 @@ def main(root: Path) -> int:
     index = (root / "index.md").read_text() if (root / "index.md").exists() else ""
     pages = {p.relative_to(root).as_posix(): p for p in root.rglob("*.md")}
     ids: dict[str, str] = {}
+    numbers: dict[tuple[str, str], str] = {}
     superseded_ids = set()
     for rel, p in sorted(pages.items()):
         text = p.read_text(errors="replace")
@@ -40,6 +44,12 @@ def main(root: Path) -> int:
                 errors.append(f"{rel}: broken link → {target}")
         if rel in ("index.md", "log.md") or rel.startswith("stack/sources"):
             continue
+        m = NUMBERED.match(rel)
+        if m:  # two pages with one number: parallel branches or writers took the same "next free" number
+            key = (m.group(1), str(int(m.group(2))))
+            if key in numbers:
+                errors.append(f"{rel}: number {m.group(2)} already used by {numbers[key]}; renumber the newer page and its links")
+            numbers.setdefault(key, rel)
         fm = frontmatter(text)
         if fm is None:
             errors.append(f"{rel}: missing frontmatter")
@@ -77,6 +87,17 @@ def main(root: Path) -> int:
     log = (root / "log.md").read_text() if (root / "log.md").exists() else ""
     bad = [l for l in log.splitlines() if l.startswith("## ") and not re.match(r"## \[\d{4}-\d{2}-\d{2}\] \w+ \| ", l)]
     warnings += [f"log.md: malformed heading: {l[:60]}" for l in bad]
+    status = root / "status.md"
+    if status.exists():
+        n = len(status.read_text(errors="replace").splitlines())
+        if n > STATUS_MAX_LINES:
+            warnings.append(f"status.md: {n} lines (limit {STATUS_MAX_LINES}); move history to log.md, keep it a handover")
+    claude = root.resolve().parent / "CLAUDE.md"
+    if claude.exists():
+        n = len(claude.read_text(errors="replace").splitlines())
+        if n > CLAUDE_MAX_LINES:
+            warnings.append(f"CLAUDE.md: {n} lines (limit {CLAUDE_MAX_LINES}); it is always loaded: move "
+                            "enforced lists to hooks/config and details to the wiki")
     for e in errors:
         print(f"ERROR {e}")
     for w in warnings:

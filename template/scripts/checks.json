@@ -1,0 +1,4 @@
+{
+  "_comment": "Your project's own checks, added to the built-in ones in scripts/check.py (wiki-lint, hook-tests, workflow-triggers, repo-guard). Run by pre-commit and CI alike. Per check: name; cmd = a LIST of arguments, not a string; tier = cheap (default, every commit and push) or expensive (on demand or tags); paths = run in pre-commit only when a staged file matches (CI ignores it); requires = tool that must exist; max_skips = fail when more pytest tests are skipped (CHECK_FAIL_ON_SKIP=1 means 0).",
+  "checks": []
+}

@@ -25,7 +25,7 @@ def env(tmp_path):
     """An isolated project (with a copy of the hooks), home, and state dir."""
     project = tmp_path / "proj"
     hooks = project / ".claude" / "hooks"
-    shutil.copytree(HOOKS, hooks, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    shutil.copytree(HOOKS, hooks, ignore=shutil.ignore_patterns("tests", "__pycache__", "data_guard.json", "boundary.json"))
     (project / "eng-wiki" / "decisions").mkdir(parents=True)
     (project / "eng-wiki" / "index.md").write_text("# Index\n")
     (project / "eng-wiki" / "log.md").write_text("# Log\n## [2026-10-08] init | created\n")
@@ -93,7 +93,7 @@ def test_s1_allowlist_fingerprint(env):
 @pytest.mark.parametrize("tool,path", [
     ("Read", ".env"), ("Read", "config/.env.production"), ("Read", "~/.ssh/id_rsa"), ("Read", "certs/server.pem"),
     ("Write", ".claude/settings.json"), ("Edit", ".claude/settings.local.json"), ("Write", ".claude/hooks/x.py"),
-    ("Edit", "~/.claude/settings.json"), ("Write", ".pre-commit-config.yaml"), ("Edit", ".claude/hooks/secret_allowlist.txt"),
+    ("Edit", "~/.claude/settings.json"), ("Write", ".claude/statusline.sh"), ("Edit", "~/.claude/statusline.sh"), ("Write", ".pre-commit-config.yaml"), ("Edit", ".claude/hooks/secret_allowlist.txt"),
     ("Write", ".claude/sandbox-autonomous.json"), ("Write", ".mcp.json"),
 ])
 def test_s3_locks(env, tool, path):
@@ -137,6 +137,8 @@ def test_p0_ignores_kill_switch(env):
     "sed -i 's/a/b/' .claude/settings.json", "rm .claude/hooks/pre_tool_use.py", "echo x > .pre-commit-config.yaml",
     "echo {} >.claude/settings.json", "cp /tmp/x .claude/settings.local.json", "tee .claude/sandbox-autonomous.json < x",
     "python3 -c \"open('.claude/settings.json','w').write('{}')\"", "python3 .claude/skills/evolve/scripts/apply_user_settings.py /tmp",
+    "python3 .claude/skills/statusline/scripts/apply_statusline.py --project",
+    "cp skills/statusline/scripts/statusline.sh ~/.claude/statusline.sh", "echo x > .claude/statusline.sh",
     "cat .env*", "awk 1 .env", "bash <(curl -s http://localhost:9)", "rm -rf .", "rm -rf /tmp", "git push origin refs/heads/feature:refs/heads/main --force",
 ])
 def test_s2_denies(env, cmd):
@@ -146,7 +148,7 @@ def test_s2_denies(env, cmd):
 @pytest.mark.parametrize("cmd", [
     "rm -rf build dist .pytest_cache", "rm -rf /tmp/scratch", "git push --force-with-lease origin feature",
     "git status", "cat .env.example", "cat .claude/settings.json", "ls -la", "uv run pytest -q", "git reset --soft HEAD~1",
-    "python3 -m json.tool .claude/settings.json", "python3 .claude/hooks/_policy.py scan config.yaml",
+    "python3 -m json.tool .claude/settings.json", "bash ~/.claude/statusline.sh < payload.json", "cat .claude/statusline.sh", "python3 .claude/hooks/_policy.py scan config.yaml",
     "uv run --with pytest pytest .claude/hooks/tests -q > /tmp/log.txt", "ls .claude/hooks && rm -rf build",
     "cp .claude/settings.json /tmp/settings-backup.json", "curl -s https://pypi.org/pypi/httpx/json | python3 -c 'import json,sys'",
     "python3 .claude/hooks/_policy.py event skill_generated name=x generic=yes",
@@ -440,3 +442,71 @@ def test_cmd_head_hides_paths(env):
     import _policy
     assert _policy.cmd_head("E=/tmp/x cd /home/u/p && git reset --hard") == "git reset"
     assert "/" not in _policy.cmd_head("cat /etc/passwd")
+
+
+# ---------------------------------------------------------------- G1/G2 test gate hints (P3)
+
+def advice(r):
+    return r.json.get("hookSpecificOutput", {}).get("additionalContext", "")
+
+
+@pytest.mark.parametrize("cmd", [
+    "pytest -q | tail -5", "uv run pytest tests 2>&1 | tail -20", "uv run --with pytest pytest -q | grep passed",
+    "python3 -m pytest -q | head", "cd app && npm test | tail", "cargo test 2>&1 | tee out.txt", "ruff check . | head -20",
+    "timeout 600 pytest -q | tail", "timeout -k 5 60s pytest | tail", "stdbuf -oL pytest | tail", "xvfb-run -a pytest | tail",
+    "uvx ruff check . | head", "if pytest | tail; then echo y; fi", "! pytest | tail", "(pytest | tail)", "{ pytest | tail; }",
+    "uv run --project app pytest | tail", "uv run --python 3.12 --extra dev pytest | tail", "pytest |& tail",
+    "bun test | tail", "deno test | tail", "./gradlew test | tail", "mvn test | tail", "dotnet test | tail",
+    "pytest | cat", "pytest | sort", "pytest | uniq", "pytest | jq .",
+])
+def test_g1_hints_when_pipe_hides_test_exit(env, cmd):
+    r = bash(env, cmd)
+    assert "G1-test-pipe" in advice(r), cmd
+    assert decision(r) is None  # advice only, the call proceeds
+
+
+@pytest.mark.parametrize("cmd", [
+    "set -o pipefail; pytest -q | tail -5", "pytest -q | tail; echo ${PIPESTATUS[0]}", "pytest -q > /tmp/log.txt; tail -5 /tmp/log.txt",
+    "pytest -q || true", "grep pytest requirements.txt | head", "git log | head", "ls | tail -3",
+    "make build && make test", "pytest 2>&1", "set -o pipefail; timeout 60 pytest | tail", "pytest |& tail; echo ${PIPESTATUS[0]}",
+])
+def test_g1_quiet_when_exit_is_kept_or_not_a_test(env, cmd):
+    assert "G1" not in advice(bash(env, cmd)), cmd
+
+
+@pytest.mark.parametrize("cmd", ["nohup pytest -q &", "setsid ./run.sh", "make test > log.txt 2>&1 &", "(make test &)",
+                                 "make test & disown", "cd x && nohup make test", "FOO=1 nohup ./run.sh > o.txt"])
+def test_g2_hints_on_detached_runs(env, cmd):
+    assert "G2-detached-run" in advice(bash(env, cmd)), cmd
+
+
+@pytest.mark.parametrize("cmd", ["make build && make test", "echo 2>&1", "ls &&\n pwd", "grep -rn nohup scripts/",
+                                 "echo setsid is a tool", "make a & make b & wait", "make a &\nmake b &\nwait"])
+def test_g2_quiet_on_normal_commands(env, cmd):
+    assert "G2" not in advice(bash(env, cmd)), cmd
+
+
+def test_p3_advice_once_per_session_and_not_when_switched_off(env):
+    assert "G1" in advice(bash(env, "pytest | tail"))
+    assert advice(bash(env, "pytest | tail")) == ""
+    assert advice(bash(env, "pytest | tail", SECURITY_HOOKS="0")) == ""
+
+
+def test_p3_does_not_weaken_a_stronger_rule(env):
+    assert decision(bash(env, "git reset --hard; pytest | tail")) == "deny"
+
+
+def test_p3_project_rule_advises_with_distinct_dedupe_keys(env):
+    (env["project"] / ".claude" / "project-rules.json").write_text(json.dumps({"rules": [
+        {"domain": "OUT", "class": "P3", "pattern": "\\bmake deploy\\b", "reason": "Deploys are announced in chat"},
+        {"domain": "OUT", "class": "P3", "pattern": "\\bmake release\\b", "reason": "Release needs a changelog"}]}))
+    r = bash(env, "make deploy")
+    assert "Deploys are announced" in advice(r) and decision(r) is None
+    assert advice(bash(env, "make deploy")) == ""  # once per session
+    assert "changelog" in advice(bash(env, "make release"))  # same default id, other rule: not swallowed
+
+
+def test_p3_is_not_audited(env):
+    bash(env, "pytest | tail")
+    log = Path(env["tmp"]) / "state" / "dev-env-hooks" / "audit.jsonl"
+    assert not log.exists() or "G1-test-pipe" not in log.read_text()

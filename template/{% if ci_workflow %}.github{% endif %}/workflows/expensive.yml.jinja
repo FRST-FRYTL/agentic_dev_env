@@ -1,0 +1,22 @@
+# Expensive checks (tier "expensive" in scripts/checks.json: browser, emulator, platform builds).
+# Never on every push: only by hand or when a version tag is pushed.
+name: expensive
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+concurrency:
+  group: expensive-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  expensive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CHECK_FAIL_ON_SKIP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: python3 scripts/check.py --tier expensive

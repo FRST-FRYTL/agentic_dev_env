@@ -1,0 +1,24 @@
+# Cheap job that also runs for docs-only pushes (checks.yml ignores them): only the wiki lint{% if sensitive_data %}
+# and the repo guard (real data must not enter through a doc either){% endif %}.
+name: wiki
+on:
+  push:
+    branches: [main]
+    paths: ["eng-wiki/**", ".claude/skills/wiki/**"{% if sensitive_data %}, "specs/**", "**.md"{% endif %}]
+  pull_request:
+    paths: ["eng-wiki/**", ".claude/skills/wiki/**"{% if sensitive_data %}, "specs/**", "**.md"{% endif %}]
+concurrency:
+  group: wiki-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  wiki-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/check.py --only wiki-lint
+{%- if sensitive_data %}
+      - run: python3 scripts/check.py --only repo-guard
+{%- endif %}

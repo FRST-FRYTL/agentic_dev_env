@@ -20,12 +20,23 @@ _skip_if_exists:
   - /eng-wiki/status.md
   - /eng-wiki/stack/sources.md
   - /.claude/hooks/secret_allowlist.txt
+  - /scripts/checks.json
+  - /.claude/hooks/data_guard.json
+  - /.claude/hooks/boundary.json
 
 _tasks:
   - command: "git init -q -b main"
     when: "{{ _copier_operation == 'copy' }}"
-  - command: "git add -A && git -c user.name=\"${GIT_AUTHOR_NAME:-$(git config user.name || echo dev)}\" -c user.email=\"${GIT_AUTHOR_EMAIL:-$(git config user.email || echo dev@localhost)}\" commit -q --no-verify -m 'chore: create project from agentic_dev_env'"
+  - command: "git add -A && git -c user.name=\"${GIT_AUTHOR_NAME:-$(git config user.name || echo dev)}\" -c user.email=\"${GIT_AUTHOR_EMAIL:-$(git config user.email || echo dev@localhost)}\" commit -q --no-verify {% if commit_signoff %}-s {% endif %}-m 'chore: create project from agentic_dev_env'"
     when: "{{ _copier_operation == 'copy' and initial_commit }}"
+
+_message_after_update: |
+  Template updated. Two things copier cannot do for you:
+  - Run `uvx pre-commit install` again (new hook types, e.g. pre-push or commit-msg, are only installed then).
+  - If you turned an option on now, the project-owned files do not get its blocks: copy the matching
+    section from the template's template/CLAUDE.md.jinja (orchestrator block, "Real data", "Boundary", sign-off line)
+    into CLAUDE.md, and the "Running" section from template/eng-wiki/status.md.jinja (orchestrator_mode) into
+    eng-wiki/status.md.
 
 project_name:
   type: str
@@ -41,3 +52,48 @@ initial_commit:
   type: bool
   help: Create an initial git commit?
   default: true
+
+orchestrator_mode:
+  type: bool
+  help: Orchestrator mode? (an orchestrating session delegates code to worker and reviewer subagents; adds the orchestrate skill and a CLAUDE.md block)
+  default: false
+
+ci_workflow:
+  type: bool
+  help: >-
+    Add GitHub Actions workflows (.github/workflows) that run the same checks as pre-commit
+    (scripts/check.py)? Cheap jobs ignore docs and cancel superseded runs; expensive jobs run only
+    by hand or on tags. Say no if you can build and test everything locally. Tip: when the CI
+    quota is tight, bundle pushes instead of pushing every commit.
+  default: false
+
+commit_signoff:
+  type: bool
+  help: Require a Signed-off-by line (git commit -s) on every commit? Adds a one-line rule and a commit-msg check.
+  default: false
+
+sensitive_data:
+  type: bool
+  help: Will real personal data (mail, chats, voice, family or customer data) live next to this code? Adds a data-dir guard for Claude and a repo guard in pre-commit.
+  default: false
+
+data_dir:
+  type: str
+  when: "{{ sensitive_data }}"
+  help: "Where the real data lives. Prefer a ~/... path: it works in every session and keeps your user name out of the config. An env var name only protects by name when the variable is unset; in-project or relative folders are weak. Claude is blocked from it; the owner runs steps that touch it."
+  default: "~/.local/share/{{ project_name | lower | replace(' ', '-') }}-data"
+  validator: >-
+    {% if data_dir.strip().replace('\\', '/') | regex_search('^/(home|Users)/[^/]+/') %}use ~/... : an absolute home path puts your user name into the repo{% endif %}
+
+boundary_check:
+  type: bool
+  help: Is this a generic core/library repo that a product is built on in parallel? Adds a pre-push check that no product terms enter it.
+  default: false
+
+boundary_terms_file:
+  type: str
+  when: "{{ boundary_check }}"
+  help: File outside the repo listing forbidden terms (one regex per line; it names your product, so never commit it).
+  default: "~/.config/dev-env/boundary-terms.txt"
+  validator: >-
+    {% if boundary_terms_file.strip().replace('\\', '/') | regex_search('^/(home|Users)/[^/]+/') %}use ~/... : an absolute home path puts your user name into the repo{% endif %}

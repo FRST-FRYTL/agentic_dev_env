@@ -56,6 +56,9 @@ One paragraph: who needs what, and why.
 Exact commands that prove R1…Rn, copy-pasteable from a fresh shell: `uv run pytest -q` plus one
 end-to-end command and its expected output. If a check needs a fixture (a local server, sample
 files), the command starts it, or the check lives inside a test.
+For a pipeline, job, or on/off switch, Verify must prove *activity*, not just the absence of
+errors: call the real entry point (not only a helper) and show counts > 0 at each stage, end to
+end. "No errors, nothing waiting" can mean nothing ran.
 
 ## Tasks
 - [ ] T1 … (small, ordered; each ends in something runnable)

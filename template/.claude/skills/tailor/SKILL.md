@@ -22,9 +22,15 @@ context that nobody needs makes agents worse, not better.
    install, test, lint, run, the spec's verify command. Keep the hook-test line. Add only rules
    Claude would otherwise get wrong (non-default conventions, gotchas). For each line ask:
    would removing it cause a mistake? If not, leave it out.
+   If `.claude/skills/orchestrate/` exists (orchestrator mode), also write the project's test and lint
+   commands into its two brief templates, so every brief carries them.
 4. Project hook rules (`.claude/project-rules.json`, optional): commands this project must
    confirm or block, e.g. a deploy or a migration (`domain` OUT/DST/SEC/KNW, `class` P1–P3,
    `pattern` regex). The file can only tighten; P0 is reserved for the template.
+   Put the project's lint and test commands in `scripts/checks.json` (one list, run by
+   `scripts/check.py` from pre-commit and CI alike: local gate = CI gate). Never add them to only
+   one side. With `ci_workflow` on, also add the toolchain setup steps your checks need to
+   `.github/workflows/checks.yml` (and `expensive.yml`).
 5. Secret scan for your own commits: if this is a git repo and `uvx` exists, suggest
    `uvx pre-commit install` (the config is a guard file: you may run it, not edit it).
 6. Record the stack/scaffold decision (ADR via the `wiki` skill, op record), update status,
@@ -43,6 +49,8 @@ Trigger: the same multi-step task done ~3 times, or Claude made the same mistake
 4. If the skill looks useful beyond this project, report it to evolution mode:
    `python3 .claude/hooks/_policy.py event skill_generated name=<name> generic=yes`
    (no-op when evolution mode is off).
+   In orchestrator mode, a fixed model per role belongs in `.claude/agents/worker.md` and `reviewer.md`
+   (subagent definitions with `model:`), generated here once the user chose; never invent a mapping.
 5. Log it (`eng-wiki/log.md`) and mention it in CLAUDE.md only if Claude would miss it otherwise.
 
 ## rules — review project hook rules

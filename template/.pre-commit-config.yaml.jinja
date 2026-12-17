@@ -1,0 +1,45 @@
+# Local gate: secret scan plus the shared checks (scripts/check.py, the same command CI runs).
+# Install once per clone: uvx pre-commit install
+# The guards also run when you merge (pre-merge-commit), e.g. when integrating a worker branch.
+default_install_hook_types: [pre-commit, pre-merge-commit{% if commit_signoff %}, commit-msg{% endif %}{% if boundary_check %}, pre-push{% endif %}]
+repos:
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+        stages: [pre-commit, pre-merge-commit]
+  - repo: local
+    hooks:
+      - id: checks
+        name: checks (scripts/checks.json, same as CI)
+        entry: python3 scripts/check.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-commit, pre-merge-commit]
+{%- if sensitive_data %}
+      # Real data never enters the repo: no e-mail, phone, IBAN, home-directory paths, real-data file types, big files.
+      - id: repo-guard
+        name: repo guard (no real data)
+        entry: python3 .claude/hooks/repo_guard.py
+        language: system
+        pass_filenames: true
+        stages: [pre-commit, pre-merge-commit]
+{%- endif %}
+{%- if boundary_check %}
+      # Runs on push (default_install_hook_types above makes `uvx pre-commit install` set it up).
+      - id: boundary-check
+        name: boundary check (no product terms in this generic repo)
+        entry: python3 .claude/hooks/boundary_check.py
+        language: system
+        stages: [pre-push]
+        pass_filenames: false
+        always_run: true
+{%- endif %}
+{%- if commit_signoff %}
+      - id: signoff
+        name: Signed-off-by line (git commit -s)
+        entry: python3 scripts/check.py --signoff
+        language: system
+        stages: [commit-msg]
+{%- endif %}

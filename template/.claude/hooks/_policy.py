@@ -231,6 +231,9 @@ def pre_tool_decision(rule: Rule, data: dict, detail: str) -> None:
     elif cls == "P2":
         decision = "ask"
         reason = f"[{rule.id} · {rule.domain}/P2] {rule.reason}. Confirm to proceed."
+    elif cls == "P3":
+        advise(rule, data, detail)
+        return
     else:
         return
     out = deny_output(reason)
@@ -245,6 +248,21 @@ def pre_tool_decision(rule: Rule, data: dict, detail: str) -> None:
         if decision == "deny":
             evolution_event(f"{cls.lower()}_denied", {"rule": rule.id, "class": cls, "tool": data.get("tool_name"),
                                                       "cmd_head": cmd_head(detail)}, data)
+
+
+def advise(rule: Rule, data: dict, detail: str) -> None:
+    """P3 in PreToolUse: the call proceeds; Claude gets a short hint, once per rule and session
+    (keyed by id and reason, so distinct project rules with the default id are not merged).
+    P3 is advice, not audited (design 8.1)."""
+    key = f"{rule.id}|{rule.reason}"
+    with contextlib.suppress(Exception):
+        with session_state(data) as st:
+            seen = st.setdefault("advised", [])
+            if key in seen:
+                return
+            seen.append(key)
+    emit({"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                 "additionalContext": f"[{rule.id} · {rule.domain}/P3] {rule.reason}"}})
 
 
 def cmd_head(detail: str) -> str:

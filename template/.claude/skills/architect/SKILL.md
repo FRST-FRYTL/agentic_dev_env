@@ -19,8 +19,13 @@ Typical: module/package layout · data model and storage · key libraries · int
 parts · error handling and failure modes · how verification is automated. For each, decide
 whether it is non-obvious (→ ADR) or obvious (→ one line in the architecture page).
 
+Pipelines and LLM features: plan **tracing and measurement first**, before any tuning, so you
+can see where information is lost. Give each mode switch (`off|shadow|on`) a status check that
+reports contradictory combinations. Error paths that swallow errors count them and log the
+operation. Make outages announce themselves (push or alert), not just show on a dashboard.
+
 ## 3. Write ADRs — `eng-wiki/decisions/NNNN-<slug>.md`
-Next free number, zero-padded to 4. Keep each under ~40 lines.
+Next free number, zero-padded to 4; take it just before committing or merging, not while planning (parallel branches collide, `wiki_lint.py` flags duplicates). Keep each under ~40 lines.
 
 ```markdown
 ---

@@ -1,0 +1,47 @@
+"""Pins the CI triggers: cheap jobs ignore docs and cancel superseded runs, expensive jobs never run per push."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+WORKFLOWS = Path(__file__).resolve().parent.parent / ".github" / "workflows"
+
+
+def on_block(name: str) -> str:
+    text = (WORKFLOWS / name).read_text()
+    m = re.search(r"^on:\n((?:[ \t].*\n|\n)*)", text, re.M)
+    assert m, f"{name}: no `on:` block"
+    return m.group(1)
+
+
+def test_every_workflow_cancels_superseded_runs():
+    files = sorted(WORKFLOWS.glob("*.yml"))
+    assert files
+    for f in files:
+        text = f.read_text()
+        assert "concurrency:" in text and "cancel-in-progress: true" in text, f.name
+        assert "schedule:" not in text, f"{f.name}: scheduled runs burn the quota"
+
+
+def test_cheap_checks_ignore_docs_and_only_run_on_main_and_prs():
+    on = on_block("checks.yml")
+    assert on.count("paths-ignore:") == 2 and "branches: [main]" in on and "pull_request:" in on
+    assert "tags:" not in on
+
+
+def test_wiki_job_is_path_filtered():
+    on = on_block("wiki.yml")
+    assert on.count("paths:") == 2 and "paths-ignore" not in on
+
+
+def test_wiki_job_also_guards_docs_when_sensitive_data_is_on():
+    text = (WORKFLOWS / "wiki.yml").read_text()
+    guarded = (WORKFLOWS.parent.parent / ".claude" / "hooks" / "data_guard.json").exists()
+    assert ("--only repo-guard" in text) == guarded
+    assert ('"**.md"' in on_block("wiki.yml") and '"specs/**"' in on_block("wiki.yml")) == guarded
+
+
+def test_expensive_checks_only_by_hand_or_tag():
+    on = on_block("expensive.yml")
+    assert "workflow_dispatch:" in on and 'tags: ["v*"]' in on
+    assert "branches:" not in on and "pull_request" not in on

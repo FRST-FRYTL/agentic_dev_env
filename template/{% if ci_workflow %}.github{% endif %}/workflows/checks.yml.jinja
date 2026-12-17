@@ -1,0 +1,28 @@
+# Cheap job: the same command as the pre-commit hook (scripts/check.py).
+# Docs-only pushes skip it, so a docs-only PR gets no `checks` status: do not make this job a
+# required status check in branch protection (or drop paths-ignore).
+# Add toolchain setup steps (Python deps, Node, ...) before the run step when your checks need them.
+# If your CI quota is tight, bundle pushes: merge several commits, push once.
+name: checks
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["eng-wiki/**", "specs/**", "**.md"]
+  pull_request:
+    paths-ignore: ["eng-wiki/**", "specs/**", "**.md"]
+  workflow_dispatch:
+concurrency:
+  group: checks-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CHECK_FAIL_ON_SKIP: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: python3 scripts/check.py
