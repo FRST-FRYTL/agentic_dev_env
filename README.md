@@ -36,6 +36,23 @@ in an update, re-run `uvx pre-commit install` and copy its block into `CLAUDE.md
 
 `--trust` is needed for the post-copy tasks (`git init` and an initial commit).
 
+## Skills
+
+In workflow order. Each is a slash command in Claude Code; Claude also picks them up on its own
+when the situation in the middle column comes up.
+
+| Skill | Use it when | What it produces |
+|---|---|---|
+| `/spec` | starting a project or feature; a requirement is vague or disputed | `specs/<feature>.md`: testable requirements, explicit scope, a runnable verify step |
+| `/architect` | a spec is agreed; a change crosses module boundaries, adds a dependency or reverses a decision | the structure, one ADR per non-obvious choice in `eng-wiki/decisions/`, `CONTRACTS.md` for parallel work |
+| `/stack-docs` | a library is added or upgraded, or Claude got a library API wrong | version-matched docs in `eng-wiki/stack/<lib>.md`, one-line index in `CLAUDE.md` |
+| `/tailor` | right after the first spec and architecture (`init`); a task recurred about three times or a mistake repeated (`skill`) | the app scaffold, filled-in `CLAUDE.md` commands, project hook rules, small project-specific skills |
+| `/wiki` | after a decision or insight; at the end of a session that changed things; "what did we decide about X?" | `record` · `status` · `query` · `ingest` · `lint` on `eng-wiki/` |
+| `/owner-review` | the owner is asked to approve a design, ADRs or a milestone (not for code review) | a review document with diagrams, an index entry and the ADR status change |
+| `/orchestrate` (optional) | the session delegates code to worker or reviewer subagents; before a break or compaction | briefs from templates, parallel worktrees and their clean-up, a handover note |
+| `/statusline` | setting up or debugging the status line under the prompt | branch, model, context size and rate limits, with context-rot warnings at absolute token thresholds |
+| `/evolve` | improving the dev environment itself, or reviewing hook signals across projects | `setup` · `note` · `review` · `promote`: accepted improvements flow back into this template |
+
 ## Layout of a generated project
 
 ```text
